@@ -1,0 +1,28 @@
+# Commit only what is needed to read the report and rerun the pricer.
+# Everything else in this folder (drafts, review copies, scratch outputs) stays local.
+/*
+!/.gitignore
+!/README.md
+!/code/
+!/data/
+!/figures/
+!/report/
+!/results/
+
+/code/*
+!/code/pricer.py
+!/code/run_report.py
+!/code/pricing_notebook.ipynb
+!/code/requirements.txt
+!/code/README.md
+
+# Bloomberg data: licensed for Columbia course use only, so it is not in this public repo.
+/data/
+
+/report/*
+!/report/main.tex
+!/report/main.pdf
+
+.DS_Store
+__pycache__/
+.ipynb_checkpoints/

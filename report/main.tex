@@ -1,0 +1,516 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,amsthm,booktabs,graphicx,caption,float,enumitem,xcolor,array}
+\usepackage[colorlinks=true,allcolors=blue!50!black]{hyperref}
+\graphicspath{{../figures/}}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{5pt}\setlength{\parindent}{0pt}
+\setlist{itemsep=2pt,topsep=3pt}
+\setcounter{secnumdepth}{3}
+\newcommand{\E}{\mathbb{E}}\newcommand{\ind}{\mathbf{1}}
+\DeclareMathOperator{\Var}{Var}\DeclareMathOperator{\Cov}{Cov}
+
+\title{\vspace{-1.5em}IEOR 4735 Final Project\\
+  {\normalsize Quanto SX5E Put with SOFR Range Knock-Out}
+}
+\author{Hanyu Zhang (hz3069)}
+\date{December, 2026}
+\begin{document}
+\maketitle
+
+\section*{Executive Summary}
+
+This report prices a three-year quanto put on the Euro Stoxx 50 (SX5E), paid in USD, which knocks out if any of the twelve quarterly 3M SOFR fixings goes outside $[2\%,5\%]$. The valuation date is the close of 30 November 2026. With notional USD 1,000,000, $T=3$, $\Delta=0.25$, $k=1$ and $n=12$, the price is \textbf{USD 17,917.05}, or 1.79\% of notional.
+
+USD rates are modelled with a one-factor Hull--White model, written in HJM form, fitted exactly to the SOFR OIS curve and by least squares to 30 at-the-money swaptions. The index is lognormal with the Eurex-implied forward and the implied volatility at the strike, and carries the quanto drift adjustment. I price under the USD forward measure of the payment date $T+\Delta$, where the joint law of the index and all twelve fixings is Gaussian, and evaluate the expectation by deterministic quadrature. Three Monte Carlo checks agree with the quadrature price within their standard errors.
+
+The same put without the rate condition is worth USD 109,023.94, and only 15.68\% of paths keep every fixing in range. If the index and rates were independent the contract would be worth USD 17,093.46; the positive equity--rate correlation adds USD 823.59. Most of the price risk comes from rates: a 10\% relative change in rate volatility moves the price by about USD 4,000, compared with about USD 1,000 for one volatility point on the index. The alternative modelling choices I tried on the equity side changed the price by a few percent, but some of the rate choices changed it by more than 10\%.
+
+%=====================================================================
+\section{Contract and Conventions}\label{sec:contract}
+
+\subsection{Payoff}
+
+Let $T_i=i\Delta$ for $i=1,\dots,n$ and $U=T+\Delta$. The holder receives at $U$, in USD,
+\begin{equation}\label{eq:payoff}
+H=N\Big(k-\frac{S_T}{S_0}\Big)^{+}\prod_{i=1}^{n}\ind\{L_{\min}\le L(T_i,T_i,T_i+\Delta)\le L_{\max}\},
+\end{equation}
+where $L$ is the simple forward rate implied by the USD SOFR discount curve $p(t,u)$,
+\begin{equation}\label{eq:L}
+L(t,T_i,T_i+\Delta)=\frac1\Delta\Big(\frac{p(t,T_i)}{p(t,T_i+\Delta)}-1\Big).
+\end{equation}
+
+The observation dates are $T_i=0.25,0.50,\dots,3.00$ years from the valuation date, measured ACT/365, so the last fixing falls on $T$ itself. The barrier is monitored only on these twelve dates, and no continuity correction is applied. Both $S_T$ and the last fixing are known at $T$, but payment occurs one period later, at $U=3.25$. The payoff must therefore be discounted from $U$, not from $T$.
+
+\subsection{Choice of Rate Fixing}
+
+The brief does not specify exactly which 3M rate is observed, so I had to make a choice here. I use the forward rate implied by the SOFR OIS curve, as in \eqref{eq:L}, rather than CME Term SOFR, for three reasons:
+\begin{enumerate}
+\item A single curve then produces both the fixings and the discount factors, so no basis between Term SOFR and the OIS curve has to be modelled.
+\item The rate is forward-looking and known at $T_i$. A backward-looking compounded SOFR over $[T_i,T_i+\Delta]$ would only be known at $T_i+\Delta$ (Piterbarg, \S4.2), so the last fixing would not be available at $T$.
+\item The accrual is exactly $\Delta=0.25$, as written in the brief. Term SOFR is quoted ACT/360; I price that variant separately in Section~\ref{sec:alt}.
+\end{enumerate}
+
+%=====================================================================
+\section{Data}\label{sec:data}
+
+\subsection{Sources}
+
+All market data are Bloomberg closes of 30 November 2026, taken from the Columbia Business School library terminal through the Excel add-in. Each series was requested with \texttt{BDH} with start and end date set to the valuation date, so every number is a close on that day. The swaption volatility cube (VCUB) and the SX5E volatility surface (OVDV) cannot be exported and were photographed. Table~\ref{tab:data} lists every input and where it is used.
+
+\begin{table}[H]\centering\small
+\caption{Market data and their use.}\label{tab:data}
+\begin{tabular}{@{}>{\raggedright}p{0.27\textwidth}>{\raggedright}p{0.30\textwidth}>{\raggedright\arraybackslash}p{0.35\textwidth}@{}}\toprule
+Data & Tickers / field & Use\\\midrule
+SOFR OIS 1M, 3M, 6M, 9M, 1Y--10Y & \texttt{USOSFRA/C/F/I}, \texttt{USOSFR1}--\texttt{10}; \texttt{PX\_LAST} & discount curve (Section~\ref{sec:curve})\\
+ATM normal swaption vols & VCUB, USD RFR BVOL cube, Mid; 3M--3Y $\times$ 1Y--5Y used & Hull--White $a$, $\sigma(t)$ (Section~\ref{sec:hwcal})\\
+Eurex OESX Dec-2029, 72 strikes 3500--8500 & \texttt{SX5E 12/21/29 C/P<K> Index}; \texttt{PX\_SETTLE} & forward, EUR discount, $\sigma_S$ (Section~\ref{sec:eq})\\
+SX5E close & \texttt{SX5E Index}; 6092.09 & $S_0$\\
+EURUSD ATM vols 1Y/2Y/3Y/5Y & \texttt{EURUSDV*Y Curncy}; 6.5625/6.9025/7.21/7.6725\% & $\sigma_X$, linear in maturity, 7.21\% at 3Y\\
+Daily closes & \texttt{SX5E}, \texttt{EURUSD}, \texttt{USOSFR1} & $\rho_{SX}$, $\rho_{Sr}$ (Section~\ref{sec:corr})\\
+OVDV SX5E surface & screen, 11:15, spot 6107.37 & cross-check only\\\bottomrule
+\end{tabular}
+\end{table}
+
+The inputs are used in the following order. The 14 OIS quotes are bootstrapped into a discount curve. Hull--White is then calibrated to the 30 swaptions with expiry 3M--3Y and tenor 1Y--5Y. A put--call parity regression on all 72 Eurex strikes gives the index forward and the EUR discount factor, and Black inversion of the out-of-the-money settlements gives $\sigma_S$ at $K=S_0$. Finally, the two correlations are estimated from 261 weekly changes between 1 December 2021 and 25 November 2026. The exact conventions for each step are given in Section~\ref{sec:calib}.
+
+\subsection{Data Limitations}
+
+The VCUB grid uses Bloomberg's BVOL source, which the add-in does not return, so I typed the 30 values from the screen and checked them against the photo. The OVDV screen is an intraday snapshot taken at 11:15, and its 2029 rows are greyed out, which I take to mean they are extrapolated. For that reason I only use OVDV as a cross-check, not for calibration.
+
+There are also two smaller simplifications in the curve. The OIS schedule skips weekends but has no US holiday calendar, and the two-day payment lag on OIS legs is ignored. The US rate histories also repeat the previous value on federal holidays; weekly sampling should absorb most of this.
+
+%=====================================================================
+\section{Model}\label{sec:model}
+
+\subsection{USD Rates: Hull--White as an HJM Model}
+
+I start from the HJM framework in Bj\"ork (Ch.~25). Under the risk-neutral measure $Q$, forward rates follow $df(t,u)=\alpha(t,u)\,dt+\sigma_f(t,u)\,dW_t$, and absence of arbitrage forces the drift condition
+\begin{equation}
+\alpha(t,u)=\sigma_f(t,u)\int_t^u\sigma_f(t,v)\,dv,
+\end{equation}
+with bond volatility $S(t,u)=-\int_t^u\sigma_f(t,v)\,dv$. Hull--White corresponds to the choice $\sigma_f(t,u)=\sigma(t)e^{-a(u-t)}$, with $\sigma(t)$ piecewise constant. Throughout I write $B(\tau)=(1-e^{-a\tau})/a$, which satisfies $B(\tau_1+\tau_2)=B(\tau_1)+e^{-a\tau_1}B(\tau_2)$.
+
+\subsubsection{Forward Curve and State Variable}
+
+Integrating the HJM equation gives
+\[
+f(t,u)=f(0,u)+\int_0^t\sigma(s)^2e^{-a(u-s)}B(u-s)\,ds+\int_0^t\sigma(s)e^{-a(u-s)}\,dW_s .
+\]
+Factoring out $e^{-a(u-t)}$ and using $B(u-s)=B(t-s)+e^{-a(t-s)}B(u-t)$, the whole curve depends on two quantities:
+\begin{equation}\label{eq:fwd}
+f(t,u)=f(0,u)+e^{-a(u-t)}\big(x_t+B(u-t)\,y(t)\big),
+\end{equation}
+\[
+x_t=\int_0^t\sigma(s)e^{-a(t-s)}dW_s+\int_0^t\sigma(s)^2e^{-a(t-s)}B(t-s)\,ds,\qquad y(t)=\int_0^t\sigma(s)^2e^{-2a(t-s)}ds .
+\]
+Setting $u=t$ gives $r_t=f(0,t)+x_t$. The state $x_t$ is therefore the deviation of the short rate from today's forward curve, $y(t)=\Var[x_t]$ is deterministic, and differentiation gives $dx_t=(y(t)-ax_t)\,dt+\sigma(t)\,dW_t$.
+
+\subsubsection{Bond Prices}
+
+Since $\ln p(t,T)=-\int_t^Tf(t,u)\,du$, inserting \eqref{eq:fwd} and using $\int_t^Te^{-a(u-t)}du=B(T-t)$ together with $\int_0^\tau e^{-av}B(v)\,dv=\tfrac12B(\tau)^2$ gives
+\begin{equation}\label{eq:bond}
+p(t,T)=\frac{p(0,T)}{p(0,t)}\exp\!\Big(-B(T-t)\,x_t-\tfrac12B(T-t)^2\,y(t)\Big).
+\end{equation}
+Today's curve enters only through $p(0,T)/p(0,t)$, so the model reproduces the OIS curve by construction. As a consistency check, the affine term structure result for $dr=(\Theta(t)-ar)\,dt+\sigma(t)\,dW$ gives the same loading, since $B$ solves $\partial_tB=aB-1$ with $B(T,T)=0$.
+
+From the bond volatility $S(t,T)=-\sigma(t)B(T-t)$,
+\begin{equation}\label{eq:bondvol}
+\frac{dp(t,T)}{p(t,T)}=r_t\,dt-\sigma(t)B(T-t)\,dW_t .
+\end{equation}
+
+\subsubsection{Fixings as Factor Barriers}
+
+Substituting \eqref{eq:bond} into \eqref{eq:L} at $t=T_i$, with $b=B(\Delta)$ and $G_i=p(0,T_i)/p(0,T_i+\Delta)$,
+\[
+1+\Delta L(T_i,T_i,T_i+\Delta)=G_i\exp\!\big(b\,x_{T_i}+\tfrac12b^2y(T_i)\big).
+\]
+The right-hand side is increasing in $x_{T_i}$, so each rate barrier is equivalent to a barrier on the factor:
+\begin{equation}\label{eq:barrier}
+L\le\ell\iff x_{T_i}\le\bar x_i(\ell)=\frac1b\Big[\ln\frac{1+\Delta\ell}{G_i}-\tfrac12b^2y(T_i)\Big].
+\end{equation}
+The survival condition thus reduces to one Gaussian process staying inside twelve known intervals. This exact mapping was the main reason I went with a one-factor Gaussian model rather than something richer.
+
+\subsection{Index Dynamics and the Quanto Drift}
+
+Let $X$ be the USD price of one EUR, and take the EUR rate $r_f$ and the dividend yield $q$ as deterministic. Under the EUR risk-neutral measure $Q^f$, $dS/S=(r_f-q)\,dt+\sigma_S\,dW^{S,f}$. Since the payoff is in USD, the index drift is needed under the USD measure $Q$. I derive it in two ways below, mainly as a check on the sign.
+
+\textbf{Change of num\'eraire.} Following Bj\"ork (Ch.~17 and Ch.~26), an EUR-traded asset with EUR price $V^f$ has USD price $XV^f$, and $XV^f/(XB^f)=V^f/B^f$ is a $Q^f$-martingale. Hence $Q^f$ is the martingale measure for the USD num\'eraire $X_tB^f_t$, the USD value of the EUR bank account, and $dQ^f/dQ=X_tB^f_t/(X_0B^d_t)$. The Girsanov kernel equals the num\'eraire volatility, $\sigma_X$ on $W^X$. Writing $W^S=\rho_{SX}W^X+\sqrt{1-\rho_{SX}^2}\,W^\perp$, only the $W^X$ component shifts, so $dW^{S,f}=dW^S-\rho_{SX}\sigma_X\,dt$ and
+\begin{equation}\label{eq:quanto}
+\frac{dS_t}{S_t}=\big(r_f-q-\rho_{SX}\sigma_S\sigma_X\big)\,dt+\sigma_S\,dW^S_t\qquad\text{under }Q .
+\end{equation}
+
+\textbf{Hedging argument.} Following the course FX note, a USD investor cannot hold $S$ directly but can hold $SX$. The USD value of the dividend-reinvested index, $Se^{qt}X$, must therefore earn $r_d$. Under $Q$, $X$ drifts at $r_d-r_f$, and It\^o's product rule adds the cross term $\rho_{SX}\sigma_S\sigma_X$. Matching drifts gives \eqref{eq:quanto} again. The hedge also holds an FX position $\Delta_X=-S/X$, even though the payoff does not depend on $X$.
+
+The USD short rate does not appear in \eqref{eq:quanto}; it reaches the index only through the measure change in the next subsection. Since $\rho_{SX}>0$ in the data, the quanto adjustment lowers the drift, lowers the quanto forward, and makes the put more valuable.
+
+\subsection{Payment-Date Forward Measure}\label{sec:fwdmeasure}
+
+Taking $p(t,U)$ as num\'eraire (Bj\"ork, Ch.~26) and using $p(U,U)=1$,
+\begin{equation}\label{eq:price}
+V_0=p(0,U)\,\E^U[H],\qquad p(0,U)=0.864005 .
+\end{equation}
+The point of this choice is that the discount factor (including the delay from $T$ to $U$) becomes a known number from today's curve. Under $Q^T$ the factor $p(T,U)$ would remain inside the expectation, where it is correlated with both the last fixing and $S_T$.
+
+By \eqref{eq:bondvol} the num\'eraire has volatility $-\sigma(t)B(U-t)$ on $W^r$, so by the same argument as for the quanto,
+\begin{equation}\label{eq:girsanov}
+dW^r_t=dW^{r,U}_t-\sigma(t)B(U-t)\,dt,\qquad dW^S_t=dW^{S,U}_t-\rho_{Sr}\,\sigma(t)B(U-t)\,dt .
+\end{equation}
+
+\subsubsection{Factor and Index Means}
+
+Substituting \eqref{eq:girsanov} into the stochastic integral in $x_t$ and using $B(U-s)-B(t-s)=e^{-a(t-s)}B(U-t)$,
+\begin{equation}\label{eq:xmean}
+\E^U[x_t]=\int_0^t\sigma(s)^2e^{-a(t-s)}\big[B(t-s)-B(U-s)\big]ds=-B(U-t)\,y(t),
+\end{equation}
+while the variance $y(t)$ is unchanged.
+
+For the index, $\ln(S_T/S_0)\sim N(M,\sigma_S^2T)$ under $Q^U$, where
+\begin{equation}\label{eq:M}
+M=\underbrace{\ln\frac{F(T)}{S_0}}_{0.019351}\;\underbrace{-\rho_{SX}\sigma_S\sigma_XT}_{-0.012810}\;\underbrace{-\rho_{Sr}\sigma_S\!\int_0^T\!\sigma(u)B(U-u)\,du}_{-0.001067}\;\underbrace{-\tfrac12\sigma_S^2T}_{-0.052376}=-0.046902
+\end{equation}
+and $F(T)=S_0e^{\int_0^T(r_f-q)du}$ is the EUR forward. Hence $\E^U[S_T/S_0]=e^{M+\sigma_S^2T/2}=1.005489$.
+
+\subsubsection{Check on the Fixing Means}
+
+The ratio $p(t,T_i)/p(t,T_i+\Delta)$ is a traded price divided by the num\'eraire $p(t,T_i+\Delta)$, so each fixing is a martingale under its own measure $Q^{T_i+\Delta}$, exactly as the forward LIBOR $F_k$ in the LMM notes. Using \eqref{eq:xmean}, under $Q^U$ instead,
+\[
+\E^U[1+\Delta L(T_i)]=G_i\exp\big(b\,y(T_i)[\,b-B(U-T_i)]\big).
+\]
+This equals the forward $G_i$ only when $T_i+\Delta=U$, which is the last fixing. Earlier fixings are slightly below their forwards under $Q^U$, as expected from the change of measure.
+
+\subsection{Joint Law}
+
+Let $z_i=x_{T_i}-\E^U[x_{T_i}]$ be the centred factor. Solving the linear SDE between observation dates gives an AR(1) recursion,
+\begin{equation}\label{eq:ar1}
+z_i=e^{-a\Delta}z_{i-1}+\varepsilon_i,\qquad v_i=\Var\varepsilon_i=\int_{T_{i-1}}^{T_i}\sigma(u)^2e^{-2a(T_i-u)}du .
+\end{equation}
+Over the same quarter the index shock is $\eta_i=\sigma_S(W^{S,U}_{T_i}-W^{S,U}_{T_{i-1}})$ with $\Var\eta_i=\sigma_S^2\Delta$, and by the It\^o isometry
+\[
+c_i=\Cov(\varepsilon_i,\eta_i)=\rho_{Sr}\sigma_S\int_{T_{i-1}}^{T_i}\sigma(u)e^{-a(T_i-u)}du .
+\]
+Shocks in different quarters are independent, and $\ln(S_T/S_0)=M+\sum_i\eta_i$. Everything the payoff depends on is therefore jointly Gaussian with known moments, and no time discretisation is needed.
+
+\subsection{Assumptions and Justification}\label{sec:assump}
+
+Table~\ref{tab:assump} lists the main assumptions, why I consider each reasonable for this contract, and what it costs or how I checked it.
+
+\begin{table}[H]\centering\small
+\caption{Model assumptions.}\label{tab:assump}
+\begin{tabular}{@{}>{\raggedright}p{0.27\textwidth}>{\raggedright}p{0.38\textwidth}>{\raggedright\arraybackslash}p{0.28\textwidth}@{}}\toprule
+Assumption & Justification & Cost / check\\\midrule
+One Gaussian factor for USD rates & exact barrier mapping \eqref{eq:barrier}; closed-form bonds and swaptions; USD swaption vols are quoted in normal (bp) terms & all maturities perfectly correlated; rates can go negative, but the contract is already dead below 2\%\\
+Lognormal index at the strike vol & the payoff reads $S$ only at $T$, so the matching vanilla put is repriced & full-smile check: $-0.3\%$ (Table~\ref{tab:alt})\\
+Deterministic EUR rates, constant $\sigma_X$ & FX enters only through the drift \eqref{eq:quanto} & $\pm1$ vol point: $\pm$USD 107\\
+Constant historical correlations & no instrument quotes equity--rate correlation & 3Y / 10Y windows: $-4.9\%$ / $+1.9\%$\\
+SOFR discounting; no credit, funding or bid--offer & standard for a collateralised trade & --\\\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\section{Calibration}\label{sec:calib}
+
+\subsection{SOFR Discount Curve}\label{sec:curve}
+
+Compounded SOFR over $[t_{j-1},t_j]$, paid at $t_j$, is worth $\E^Q[1/B_{t_{j-1}}-1/B_{t_j}]=p(0,t_{j-1})-p(0,t_j)$. The floating leg therefore telescopes, and a par swap with rate $K$ satisfies
+\[
+K\sum_j\alpha_j\,p(0,t_j)=p(0,t_0)-p(0,t_m).
+\]
+I took the conventions from the \texttt{USOSFR3} DES page. The swap starts on $t_0=$ 2 December 2026, two business days after the valuation date, accruals $\alpha_j$ are ACT/360, and payment dates follow modified following on weekends. Swaps up to 1Y have a single payment; longer swaps pay annually. I interpolate $-\ln p(0,t)$ with a natural cubic spline through $(0,0)$ and the 14 maturity nodes, and solve for all node values jointly. The largest repricing error is $1.1\times10^{-16}$.
+
+\begin{table}[H]\centering\small
+\caption{SOFR OIS par rates (\%).}\label{tab:ois}
+\begin{tabular}{@{}lccccccc@{}}\toprule
+Maturity & 1M & 3M & 6M & 9M & 1Y & 2Y & 3Y\\
+Quote & 4.13873 & 4.24573 & 4.41670 & 4.54665 & 4.63095 & 4.61625 & 4.55358\\\midrule
+Maturity & 4Y & 5Y & 6Y & 7Y & 8Y & 9Y & 10Y\\
+Quote & 4.51450 & 4.49767 & 4.49740 & 4.50545 & 4.52115 & 4.54179 & 4.56695\\\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:fwd} gives the resulting forward fixings. All twelve lie inside the range, but the peak of 4.7880\% at $T_3$ is only 21 bp below the upper barrier, which already suggests that the upper barrier will dominate the knock-out.
+
+\begin{table}[H]\centering\small
+\caption{Forward fixings $L(0,T_i,T_i+\Delta)$ (\%).}\label{tab:fwd}
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lcccccccccccc@{}}\toprule
+$T_i$ & .25 & .50 & .75 & 1.0 & 1.25 & 1.5 & 1.75 & 2.0 & 2.25 & 2.5 & 2.75 & 3.0\\\midrule
+\% & 4.5957 & 4.7620 & 4.7880 & 4.7061 & 4.6154 & 4.5419 & 4.4855 & 4.4451 & 4.4148 & 4.3929 & 4.3793 & 4.3733\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]\centering\includegraphics[width=0.8\textwidth]{fig_curve.pdf}
+\caption{Three-month forwards from the spline curve and from log-linear interpolation. Log-linear forwards jump at the nodes; switching to it changes the price by $+0.9\%$.}\end{figure}
+
+\subsection{Rate Volatility}\label{sec:hwcal}
+
+The contract depends on the volatility of 3M rates up to three years out. The data contain no SOFR cap quotes, so the closest instruments are swaptions on short swaps. I use the 30 ATM swaptions with expiry 3M--3Y and tenor 1Y--5Y.
+
+\subsubsection{Zero-Coupon Bond Put}
+
+By Bj\"ork's general option pricing formula (Ch.~26), a put with strike $K$ and expiry $T_0$ on the bond maturing at $S$ is
+\[
+\mathrm{ZBP}=K\,p(0,T_0)\,Q^{T_0}(p(T_0,S)\le K)-p(0,S)\,Q^S(p(T_0,S)\le K).
+\]
+Under $Q^{T_0}$ the ratio $p(t,S)/p(t,T_0)$ is a martingale with volatility $-\sigma(t)e^{-a(T_0-t)}B(S-T_0)$ by \eqref{eq:bondvol}, so its log-variance over $[0,T_0]$ is $\sigma_p^2=B(S-T_0)^2y(T_0)$. Both probabilities are normal, which gives
+\begin{equation}\label{eq:zbp}
+\mathrm{ZBP}=K\,p(0,T_0)\,N(-d+\sigma_p)-p(0,S)\,N(-d),\qquad d=\frac1{\sigma_p}\ln\frac{p(0,S)}{K\,p(0,T_0)}+\frac{\sigma_p}2 .
+\end{equation}
+
+\subsubsection{Swaption as a Portfolio of Bond Puts}
+
+This step uses Jamshidian's decomposition, which is not in the course materials. A payer swaption pays $(1-\sum_jc_j\,p(T_0,t_j))^+$ at $T_0$, with $c_j=K\alpha_j$ plus 1 on the last coupon. Every $p(T_0,t_j)$ is decreasing in the single variable $x_{T_0}$ by \eqref{eq:bond}. If $x^*$ solves $\sum_jc_jp_j(x^*)=1$ and $K_j=p_j(x^*)$, the swaption equals $\sum_jc_j\,\mathrm{ZBP}(K_j)$. For calibration I simplify the fixed leg to annual payments at $T_0+1,2,\dots$ years with accrual $365/360$, and set $K$ to the model ATM swap rate.
+
+\subsubsection{Conversion to Normal Volatility}
+
+Bloomberg quotes the cube in normal volatility, consistent with the normal backbone in the SABR slides. Under the annuity num\'eraire $A_t=\sum_j\alpha_jp(t,t_j)$ the swap rate is a martingale, and if it is normal the ATM payer is worth $A_0\sigma_N\sqrt{T_0}\,\E[Z^+]=A_0\sigma_N\sqrt{T_0/2\pi}$. I convert model prices from \eqref{eq:zbp} to $\sigma_N$ with this formula before comparing them with the market.
+
+\subsubsection{Fitting Procedure}
+
+The volatility function is piecewise constant, $\sigma(t)=\sigma_k$ on $(T_{k-1},T_k]$, with knots at 3M, 6M, 9M, 1Y, 2Y and 3Y, and the variance follows the recursion
+\[
+y(T_k)=e^{-2a(T_k-T_{k-1})}y(T_{k-1})+\sigma_k^2\big(1-e^{-2a(T_k-T_{k-1})}\big)/2a .
+\]
+For a trial value of $a$, I solve for $\sigma_1,\dots,\sigma_6$ one at a time so that each $T_k\times1$Y swaption is matched exactly. I then choose $a$ in $[-2\%,30\%]$ to minimise the squared volatility errors, in bp, over all 30 swaptions. Mean reversion damps the volatility of longer tenors, so the tenor direction of the cube is what identifies $a$. Table~\ref{tab:hw} reports the result.
+
+\begin{table}[H]\centering\small
+\caption{Hull--White calibration: $a=5.13\%$, RMSE 4.11 bp over 30 swaptions.}\label{tab:hw}
+\begin{tabular}{@{}lcccccc@{}}\toprule
+Knot & 3M & 6M & 9M & 1Y & 2Y & 3Y\\\midrule
+Market $T_k\times1$Y vol (bp) & 107.41 & 116.01 & 119.67 & 122.54 & 116.88 & 110.29\\
+$\sigma_k$ (bp) & 107.3 & 125.0 & 129.4 & 135.1 & 120.0 & 111.2\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]\centering\includegraphics[width=0.84\textwidth]{fig_swaptions.pdf}
+\caption{Swaption fit. The largest miss is $-10.9$ bp at 3M$\times$2Y: at short expiries market vols rise from the 1Y to the 2Y tenor, which one factor cannot reproduce.}\end{figure}
+
+The calibrated parameters seem reasonable to me. A mean reversion of 5.13\% implies a half-life of about 14 years, and all $\sigma_k$ are positive and vary smoothly. The part I am least comfortable with is the short expiries, where the 3M rate may in reality be \emph{less} volatile than the 1Y swap rate because it is anchored by policy, while the model makes it slightly more volatile. If true 3M volatility is lower, the price is higher (Table~\ref{tab:sens}).
+
+\subsection{Index Forward and Volatility}\label{sec:eq}
+
+Put--call parity, $C-P=D\,(F-K)$, holds strike by strike with $D$ the EUR discount factor to expiry. Regressing $C-P$ on $K$ across all 72 settlements gives $D=0.906108$ and $F=6213.54$ for 21 December 2029 ($t=3.0603$), with a largest residual of 0.090 index points. Dividends, repo and EUR rates are all contained in $F$, so I do not estimate them separately. Assuming a constant implied carry, the forward to $T=3$ is $F(3)=S_0(F/S_0)^{3/3.0603}=6211.12$.
+
+For volatility, I invert Black-76 with this $F$ and $D$, using puts for $K<F$ and calls for $K>F$ so that only out-of-the-money settlements enter. A cubic spline in strike, evaluated at $K=kS_0=6092.09$, gives $\sigma_S=18.69\%$. I apply this volatility at $T=3$, 22 days before the listed expiry. An SVI fit (Gatheral's slides; largest error 0.07 vol points) is used only to test the effect of the full skew in Table~\ref{tab:alt}.
+
+\begin{figure}[htbp]\centering\includegraphics[width=0.76\textwidth]{fig_smile.pdf}
+\caption{SX5E implied volatility, expiry 21 December 2029.}\end{figure}
+
+\subsection{Correlations}\label{sec:corr}
+
+Neither correlation is quoted by any instrument, so both are historical. I use log returns for SX5E and EURUSD and simple changes for the 1Y SOFR OIS rate, which is the available history closest to the factor that drives the fixings. Changes are measured Wednesday to Wednesday, with missing days carried forward. I sample weekly because SX5E closes several hours before US rates, and daily data would bias the correlations towards zero. The five-year window contains 261 weeks, so the standard error is roughly $(1-\rho^2)/\sqrt n\approx0.06$.
+
+\begin{table}[H]\centering\small
+\caption{Weekly correlations by estimation window.}\label{tab:corr}
+\begin{tabular}{@{}lccc@{}}\toprule
+Window & Weeks & $\rho_{SX}$ & $\rho_{Sr}$\\\midrule
+3 years & 156 & 0.142 & 0.045\\
+\textbf{5 years (used)} & \textbf{261} & \textbf{0.317} & \textbf{0.095}\\
+10 years & 521 & 0.194 & 0.168\\\bottomrule
+\end{tabular}
+\end{table}
+
+The estimate $\rho_{Sr}=0.095$ is not statistically distinguishable from zero, and Figure~\ref{fig:corr} shows that it has changed sign over the past decade. I therefore treat it as a source of parameter uncertainty and report prices under the other windows in Table~\ref{tab:alt}.
+
+\begin{figure}[htbp]\centering\includegraphics[width=0.8\textwidth]{fig_correlation.pdf}
+\caption{Rolling 104-week correlations. Dotted lines: five-year estimates used in pricing.}\label{fig:corr}\end{figure}
+
+\subsection{Parameter Summary}
+
+\begin{table}[H]\centering\small
+\caption{Calibrated parameters.}
+\begin{tabular}{@{}llll@{}}\toprule
+Parameter & Value & Parameter & Value\\\midrule
+$S_0$ & 6092.09 & $p(0,U)$ & 0.864005\\
+$F(3)$ & 6211.12 & $a$ & 5.13\%\\
+$\sigma_S$ & 18.69\% & $\sigma_k$ & Table~\ref{tab:hw}\\
+$\sigma_X$ & 7.21\% & $\rho_{SX}$, $\rho_{Sr}$ & 0.317, 0.095\\\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\section{Pricing Methodology and Numerical Checks}\label{sec:numerics}
+
+\subsection{Integrating Out the Index}
+
+Conditional on the rate shocks, the index is still lognormal. Gaussian conditioning gives $\eta_i\mid\varepsilon_i\sim N\big((c_i/v_i)\varepsilon_i,\ \sigma_S^2\Delta-c_i^2/v_i\big)$, so given the whole rate path, $Y=\ln(S_T/S_0)\sim N(\mu,s^2)$ with
+\[
+\mu=M+\sum_i\frac{c_i}{v_i}\varepsilon_i,\qquad s^2=\sigma_S^2T-\sum_i\frac{c_i^2}{v_i}.
+\]
+The inner expectation is then a Black put, and
+\begin{equation}\label{eq:cond}
+\E^U[H]=N\,\E^U\Big[\ind_{\text{survive}}\big(k\,N(d)-e^{\mu+\frac12s^2}N(d-s)\big)\Big],\qquad d=\frac{\ln k-\mu}{s}.
+\end{equation}
+
+\subsection{Quadrature over the Rate Path}
+
+The remaining expectation over twelve correlated factor values is computed by Laplace inversion combined with Gauss--Legendre quadrature; neither technique is in the course materials. The put payoff $g(y)=(k-e^y)^+$ has Laplace transform $\hat g(s)=k^{1+s}/(s(1+s))$ for $\mathrm{Re}\,s>0$, so
+\[
+\E[g(Y)\ind_A]=\frac1\pi\int_0^\infty\mathrm{Re}[\hat g(s)\phi(s)]\,dw,\qquad s=h-iw,\quad \phi(s)=\E[e^{-sY}\ind_A].
+\]
+Because of the Markov structure \eqref{eq:ar1}, $\phi(s)$ can be computed by a forward recursion over the twelve dates. At each date I carry the weighted density of surviving $z_i$ and integrate it over the allowed interval \eqref{eq:barrier} with 96 Gauss--Legendre nodes. Each $\eta_i$ enters through its conditional moment generating function. I use $h=1.5$ and 128 frequencies. At $s=0$ the same recursion returns the survival probability. The price follows by multiplying by $N\,p(0,U)$, as in \eqref{eq:price}.
+
+\subsection{Validation}
+
+Table~\ref{tab:val} compares the quadrature price with three Monte Carlo estimators. All three agree with it within their standard errors.
+
+\begin{table}[H]\centering\small
+\caption{Independent checks of the headline price.}\label{tab:val}
+\begin{tabular}{@{}p{0.6\textwidth}rr@{}}\toprule
+Method & USD & Std.\ error\\\midrule
+\textbf{Quadrature} & \textbf{17,917.05} & --\\
+Conditional Monte Carlo \eqref{eq:cond}, 40 million paths & 17,909.84 & 7.57\\
+Randomised quasi-Monte Carlo, $16\times2^{17}$ Sobol paths & 17,939.34 & 20.63\\
+Euler under $Q$ with bank-account discounting, 400,000 paths & 17,860.86 & 105.58\\\bottomrule
+\end{tabular}
+\end{table}
+
+I consider the Euler check the most useful of the three. It simulates under $Q$ with 20 steps per quarter and antithetic paths, discounts each path with its own bank account, and applies $p(T,U)$ at $T$. Since it uses none of \eqref{eq:price}--\eqref{eq:M}, it tests the measure change, the settlement delay and the quanto drift together. Its mean discount factor is 0.864007, against $p(0,U)=0.864005$.
+
+I also ran a few smaller checks:
+\begin{enumerate}
+\item With barriers set too wide to bind, the quadrature returns the closed-form quanto put, USD 109,023.94.
+\item Changing the quadrature to 48 or 200 nodes, 256 frequencies, or $h=3$ moves the price by less than $2\times10^{-9}$ dollars.
+\item Conditioning on the rate path reduces the Monte Carlo standard error from 94.7 to 57.5 at $2^{19}$ paths (Figure~\ref{fig:conv}).
+\end{enumerate}
+
+\begin{figure}[htbp]\centering\includegraphics[width=0.8\textwidth]{fig_convergence.pdf}
+\caption{Monte Carlo convergence to the quadrature price.}\label{fig:conv}\end{figure}
+
+%=====================================================================
+\section{Results and Interpretation}\label{sec:results}
+
+\subsection{Decomposition of the Price}
+
+Table~\ref{tab:decomp} builds the price from the plain quanto put. The knock-out removes most of the value, and the equity--rate dependence adds back a small amount.
+
+\begin{table}[H]\centering\small
+\caption{From the plain put to the contract (USD).}\label{tab:decomp}
+\begin{tabular}{@{}lr@{}}\toprule
+Quanto put without the rate condition & 109,023.94\\
+$\times$ survival probability & $\times\ 15.68\%$\\
+$=$ price if index and rates were independent & 17,093.46\\
+$+$ equity--rate dependence & $+\ 823.59$\\\midrule
+\textbf{Contract} & \textbf{17,917.05}\\\bottomrule
+\end{tabular}
+\end{table}
+
+The upper barrier ends 71.9\% of paths and the lower barrier 12.4\%. Most of the damage happens early: the first two fixings alone end 43.4\% of paths, since their forwards are only 40 and 24 bp below 5\% while the factor standard deviation over the first quarter is already 53 bp. The lower barrier matters only after the first year.
+
+The sign of the dependence term makes sense. Surviving paths are paths with low rates, and with $\rho_{Sr}>0$ these also tend to have a lower index; conditional on survival the mean of $Y$ falls by 0.0146. A lower index makes the put worth more, so the dependence adds value.
+
+\begin{figure}[htbp]\centering\includegraphics[width=0.88\textwidth]{fig_knockout.pdf}
+\caption{Left: distribution of the fixings under $Q^U$ with the barriers. Right: probability of first knock-out by date.}\label{fig:ko}\end{figure}
+
+\subsection{Sensitivities}
+
+Table~\ref{tab:sens} moves one input at a time. Curve shifts keep the Hull--White parameters fixed.
+
+\begin{table}[H]\centering\small
+\caption{Price change (USD) when one input is moved.}\label{tab:sens}
+\begin{tabular}{@{}llrr@{}}\toprule
+Input & Bump & Up & Down\\\midrule
+USD curve & parallel $\pm10$ bp & $-2{,}047$ & $+2{,}001$\\
+USD curve & parallel $\pm50$ bp & $-9{,}768$ & $+8{,}791$\\
+Rate volatility $\sigma(t)$ & $\pm10\%$ relative & $-3{,}665$ & $+4{,}387$\\
+Index volatility $\sigma_S$ & $\pm1$ point & $+1{,}009$ & $-1{,}011$\\
+Index forward, strike fixed & $\pm1\%$ & $-592$ & $+609$\\
+$\rho_{Sr}$ & $\pm0.10$ & $+870$ & $-930$\\
+$\rho_{SX}$ & $\pm0.10$ & $+244$ & $-242$\\
+EURUSD volatility $\sigma_X$ & $\pm1$ point & $+107$ & $-107$\\\bottomrule
+\end{tabular}
+\end{table}
+
+The holder is short rate volatility and long index volatility. Because the forwards sit close to the upper barrier, a lower curve raises the price, but only up to a shift of about $-110$ bp, where the price reaches 30,915. Beyond that point the 2\% barrier starts to bind and the price falls again (Figure~\ref{fig:sens}).
+
+\begin{figure}[htbp]\centering\includegraphics[width=0.94\textwidth]{fig_sensitivity.pdf}
+\caption{Price against parallel curve shift, rate volatility and $\rho_{Sr}$. The dot marks the headline price.}\label{fig:sens}\end{figure}
+
+The contract terms themselves matter even more than the market inputs. Table~\ref{tab:grid} varies the strike and the upper barrier, with each strike priced at its own implied volatility. Raising $L_{\max}$ from 5\% to 5.5\% nearly doubles the price. Moving $L_{\min}$ from 2\% to 3\% lowers the price to 5,705, while moving it to 1\% raises it to 27,155.
+
+\begin{table}[H]\centering\small
+\caption{Price (USD) by strike and upper barrier, with $L_{\min}=2\%$.}\label{tab:grid}
+\begin{tabular}{@{}lrrrrrr@{}}\toprule
+$k\ \backslash\ L_{\max}$ & 4.50\% & 4.75\% & \textbf{5.00\%} & 5.50\% & 6.00\% & 7.00\%\\\midrule
+0.80 & 2,678 & 5,148 & 8,468 & 16,396 & 24,025 & 34,404\\
+0.90 & 3,944 & 7,590 & 12,498 & 24,251 & 35,606 & 51,154\\
+\textbf{1.00} & 5,642 & 10,869 & \textbf{17,917} & 34,842 & 51,257 & 73,884\\
+1.10 & 7,883 & 15,203 & 25,090 & 48,893 & 72,070 & 104,227\\\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Alternative Modelling Choices}\label{sec:alt}
+
+Table~\ref{tab:alt} reprices the contract under alternative choices. Each alternative was fixed before I looked at its price; none of them is a candidate replacement for the baseline.
+
+\begin{table}[H]\centering\small
+\caption{Price (USD) under alternative modelling choices.}\label{tab:alt}
+\begin{tabular}{@{}p{0.64\textwidth}rr@{}}\toprule
+Choice & Price & vs headline\\\midrule
+SVI marginal for $S_T$, Gaussian copula with rates & 17,856 & $-0.3\%$\\
+OVDV forward/spot ratio and vol (18.33\%) & 17,459 & $-2.6\%$\\
+No quanto correction ($\rho_{SX}=0$) & 17,156 & $-4.2\%$\\
+Correlations from 3-year window & 17,042 & $-4.9\%$\\
+Correlations from 10-year window & 18,254 & $+1.9\%$\\
+Log-linear curve, $a$ and $\sigma(t)$ recalibrated & 18,070 & $+0.9\%$\\
+ACT/360 fixing (Term SOFR convention) & 19,773 & $+10.4\%$\\
+Mean reversion 10\%, $\sigma(t)$ recalibrated & 15,271 & $-14.8\%$\\
+Mean reversion 0\%, $\sigma(t)$ recalibrated & 21,148 & $+18.0\%$\\
+Rate volatility 20\% lower & 27,451 & $+53.2\%$\\
+Flat historical rate vol (65.0 bp, 3-year weekly 1Y OIS) & 43,825 & $+144.6\%$\\\bottomrule
+\end{tabular}
+\end{table}
+
+Equity-side choices (full skew, OVDV inputs, the quanto correction) move the price by at most about 5\%, while most rate-side choices move it by 10\% or more. Realised volatility of the 1Y OIS rate was 65.0 bp over three years and 100.0 bp over five years, compared with implied volatilities of 107--135 bp. I use implied volatility because that is what it would cost to hedge the knock-out. Still, the size of this gap means the price depends heavily on which rate volatility one believes.
+
+\subsection{Other Valuation Dates}
+
+To make sure the procedure was not tied to one particular day, I also ran it on Bloomberg pulls for 12 and 23 November 2026. The VCUB grids were again typed from screen photos, and strikes 5950 and 7350 had no settlement on either date and were dropped.
+
+\begin{table}[H]\centering\small
+\caption{Same contract on three valuation dates.}\label{tab:dates}
+\begin{tabular}{@{}lrrr@{}}\toprule
+ & 12 Nov & 23 Nov & 30 Nov\\\midrule
+\textbf{Price (USD)} & \textbf{14,800.77} & \textbf{17,741.78} & \textbf{17,917.05}\\
+Survival probability & 14.15\% & 15.90\% & 15.68\%\\
+Quanto put without rate condition & 98,746 & 106,926 & 109,024\\
+SX5E close & 6398.98 & 6074.47 & 6092.09\\
+$\sigma_S$ at $k=1$ & 17.74\% & 18.47\% & 18.69\%\\
+Highest 3M forward & 4.90\% & 4.69\% & 4.79\%\\
+Hull--White $a$; fit RMSE & 4.49\%; 3.98 bp & 6.50\%; 3.24 bp & 5.13\%; 4.11 bp\\
+Dec-29 $F/S_0$: Eurex vs OVDV & 1.0312 vs 1.0304 & 1.0232 vs 1.0226 & 1.0199 vs 1.0216\\
+Dec-29 vol: Eurex vs OVDV & 17.74 vs 17.79 & 18.47 vs 18.53 & 18.69 vs 18.33\\\bottomrule
+\end{tabular}
+\end{table}
+
+The contract was cheapest on 12 November. Forwards then peaked only 10 bp below the barrier, and a higher index with lower volatility made the plain put cheaper. On 23 November forwards were lowest, but rate volatility was higher, so survival rose only to 15.90\%. The Eurex-implied inputs agree with OVDV to within 0.08\% in $F/S_0$ and 0.06 vol points on 12 and 23 November. The largest gap, 0.36 vol points, is on 30 November.
+
+\subsection{Limitations}
+
+The main limitations, as I see them, are:
+\begin{enumerate}
+\item \textbf{Indirect rate volatility.} The volatility of the 3M rate is inferred from swaptions through a one-factor model. SOFR caps would give it more directly, but I could not get cap quotes in the data I pulled.
+\item \textbf{No rate skew.} Only ATM swaptions are used, while the knock-outs sit at 2\% and 5\%. The 2\% side is the most exposed, since it is far from the money.
+\item \textbf{One factor.} All maturities move together, and there are no jumps at policy meetings.
+\item \textbf{Constant correlations.} An equity sell-off accompanied by rate cuts would raise $\rho_{Sr}$ exactly when the put pays and the 2\% barrier is nearest.
+\item \textbf{FX volatility.} The 3Y EURUSD implied volatility is that of the FX forward rather than spot, but at USD 107 per vol point this is immaterial.
+\end{enumerate}
+
+%=====================================================================
+\section{Conclusion}
+
+Under a Hull--White model for USD rates and a lognormal quanto model for the index, the contract is worth USD 17,917.05 on 30 November 2026. Working under the payment-date forward measure turns the problem into a Gaussian survival calculation that can be evaluated very accurately, and the three Monte Carlo checks agree with it.
+
+The price is mostly driven by the rate condition. Only 15.68\% of paths survive, mostly because the near-term forwards sit only 21--40 bp below the 5\% barrier, and the price is far more sensitive to rate volatility and the choice of mean reversion than to any equity input. So if I had more time, I would spend it on short-dated SOFR volatility (for example with cap quotes or a second factor) rather than on the quanto or smile modelling, since that is where most of the uncertainty is.
+
+\section*{References}
+\begin{enumerate}
+\item Bloomberg L.P., accessed via Columbia Business School library; data as of 12, 23 and 30 November 2026.
+\item T.\ Bj\"ork, \emph{Continuous Time Finance} lecture notes: put--call parity; Black-76; currency derivatives (Ch.~17); short-rate models and affine term structures; forward rate models (Ch.~25); change of num\'eraire (Ch.~26).
+\item Course notes on HJM and the LIBOR market model; course note on FX hedging.
+\item V.\ Piterbarg, \emph{Interest Rates Benchmark Reform and Options Markets}.
+\item J.\ Gatheral, \emph{Arbitrage-free SVI volatility surfaces} (slides); A.\ Javaheri, \emph{Introduction to SABR} (slides).
+\item Outside the course materials: Jamshidian's decomposition (Section~\ref{sec:hwcal}); Laplace inversion and Gauss--Legendre quadrature (Section~\ref{sec:numerics}).
+\end{enumerate}
+\end{document}
