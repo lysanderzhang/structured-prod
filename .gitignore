@@ -7,12 +7,10 @@
 !/data/
 !/figures/
 !/report/
-!/results/
 
 /code/*
 !/code/pricer.py
-!/code/run_report.py
-!/code/pricing_notebook.ipynb
+!/code/pricer.ipynb
 !/code/requirements.txt
 !/code/README.md
 

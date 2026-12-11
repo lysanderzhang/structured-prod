@@ -7,7 +7,8 @@ Example-terms price on 30 November 2026: **USD 17,917.05** for USD 1 million not
     cd code
     pip install -r requirements.txt
     python pricer.py          # headline price, a few seconds
-    python run_report.py      # every figure and number in the report, about one minute
+
+`pricer.ipynb` walks through the same module step by step.
 
 Needs Python 3.10+ and openpyxl (pandas uses it to read the workbooks).
 
@@ -44,5 +45,4 @@ model is calibrated to expiries up to 3Y, so prices for T far from 3 years are e
 | File | Purpose |
 |---|---|
 | `pricer.py` | workbook reader, curve, calibration and the single pricing function `price(...)` |
-| `pricing_notebook.ipynb` | how to use the module: loading, pricing, scenarios, other dates; executed |
-| `run_report.py` | validation, sensitivities, figures -> `../figures`, `../results/results.json` |
+| `pricer.ipynb` | how to use the module: loading, pricing, scenarios, other dates, an independent simulation check; executed |
